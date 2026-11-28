@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BudgetMate | Hostel Expense Splitter & Pocket-Money Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Dark Slate Sidebar -->
+    <aside class="w-full lg:w-72 bg-slate-900 text-white flex-shrink-0 flex flex-col justify-between">
+        <div class="p-6">
+            <div class="flex items-center gap-3 mb-8">
+                <div class="w-10 h-10 rounded-xl bg-indigo-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                    <i data-lucide="wallet" class="w-6 h-6 text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-extrabold tracking-tight">BudgetMate</h1>
+                    <p class="text-xs text-slate-400">Hostel Room 304 • Track 03</p>
+                </div>
+            </div>
+
+            <!-- Active Roommate Switcher -->
+            <div class="mb-6">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                    Active Roommate View
+                </label>
+                <form action="{{ url_for('switch_user') }}" method="POST">
+                    <select name="user_id" onchange="this.form.submit()"
+                        class="w-full bg-slate-800 border border-slate-700 text-white text-sm rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+                        {% for user in users %}
+                        <option value="{{ user.id }}" {% if user.id == active_user.id %}selected{% endif %}>
+                            {{ user.name }} (Budget: ₹{{ "%.0f"|format(user.monthly_budget) }})
+                        </option>
+                        {% endfor %}
+                    </select>
+                </form>
+            </div>
+
+            <!-- Roommate Net Balance Summary -->
+            <div class="space-y-2.5">
+                <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Roommate Net Status</p>
+                {% for user in users %}
+                {% set bal = net_balances[user.id] %}
+                <div class="flex items-center justify-between bg-slate-800/70 px-3.5 py-2.5 rounded-xl border border-slate-800">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-7 h-7 rounded-full bg-{{ user.avatar_color }}-500/20 text-{{ user.avatar_color }}-400 font-bold text-xs flex items-center justify-center border border-{{ user.avatar_color }}-500/30">
+                            {{ user.name[0] }}
+                        </span>
+                        <span class="text-sm font-medium text-slate-200">{{ user.name }}</span>
+                    </div>
+                    {% if bal > 0.01 %}
+                        <span class="text-xs font-semibold text-emerald-400">+₹{{ "%.0f"|format(bal) }}</span>
+                    {% elif bal < -0.01 %}
+                        <span class="text-xs font-semibold text-rose-400">-₹{{ "%.0f"|format(bal|abs) }}</span>
+                    {% else %}
+                        <span class="text-xs font-medium text-slate-400">Settled</span>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="p-6 border-t border-slate-800">
+            <button onclick="openModal('manualModal')"
+                class="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-xl flex items-center justify-center gap-2 transition border border-slate-700">
+                <i data-lucide="plus-circle" class="w-4 h-4 text-indigo-400"></i>
+                Manual Expense Form
+            </button>
+        </div>
+    </aside>
+
+    <!-- Main Dashboard Content -->
+    <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">
+
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="space-y-2">
+                {% for category, message in messages %}
+                    <div class="flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium shadow-sm
+                        {% if category == 'error' %} bg-rose-50 text-rose-800 border border-rose-200
+                        {% else %} bg-emerald-50 text-emerald-800 border border-emerald-200 {% endif %}">
+                        <div class="flex items-center gap-2">
+                            <i data-lucide="{% if category == 'error' %}alert-circle{% else %}check-circle-2{% endif %}" class="w-4 h-4"></i>
+                            <span>{{ message }}</span>
+                        </div>
+                        <button onclick="this.parentElement.remove()" class="text-xs opacity-60 hover:opacity-100">✕</button>
+                    </div>
+                {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- 1. AI Natural-Language Quick-Add Bar -->
+        <section class="bg-gradient-to-r from-indigo-600 via-indigo-700 to-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-lg">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 bg-white/15 rounded-full text-xs font-semibold tracking-wide flex items-center gap-1.5">
+                        <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-300"></i> AI Quick-Add
+                    </span>
+                    <h2 class="text-base sm:text-lg font-bold">Log a Hostel Expense in Plain English</h2>
+                </div>
+                <button onclick="openModal('manualModal')" class="text-xs text-indigo-200 hover:text-white underline self-start sm:self-auto">
+                    Prefer manual form?
+                </button>
+            </div>
+
+            <form action="{{ url_for('quick_add') }}" method="POST" class="flex flex-col sm:flex-row gap-3">
+                <div class="relative flex-1">
+                    <input type="text" name="nl_input" required
+                        placeholder='Try: "Rohan paid 300 for pizza with Aarav and Priya" or "Priya paid 120 for auto split equally"'
+                        class="w-full bg-white text-slate-900 placeholder-slate-400 text-sm sm:text-base rounded-xl px-4 py-3.5 pr-10 focus:outline-none focus:ring-4 focus:ring-indigo-300/50 shadow-inner">
+                </div>
+                <button type="submit"
+                    class="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm px-6 py-3.5 rounded-xl shadow-md transition flex items-center justify-center gap-2 flex-shrink-0">
+                    <i data-lucide="zap" class="w-4 h-4"></i>
+                    Split & Save
+                </button>
+            </form>
+
+            <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-indigo-200">
+                <span>Quick fill:</span>
+                <button type="button" onclick="fillPrompt('Aarav paid 180 for evening chai and samosa with everyone')"
+                    class="bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg transition">
+                    "Aarav paid 180 for chai..."
+                </button>
+                <button type="button" onclick="fillPrompt('Ananya paid 240 for Physics lab printouts with Rohan')"
+                    class="bg-white/10 hover:bg-white/20 px-2.5 py-1 rounded-lg transition">
+                    "Ananya paid 240 for printouts..."
+                </button>
+            </div>
+        </section>
+
+        <!-- Smart AI Pace Alert Banner -->
+        {% if ai_alert %}
+        <div class="rounded-2xl p-4 border flex items-start gap-3.5 shadow-sm
+            {% if ai_alert.level == 'danger' %} bg-rose-50 border-rose-200 text-rose-900
+            {% else %} bg-amber-50 border-amber-200 text-amber-900 {% endif %}">
+            <div class="p-2 rounded-xl {% if ai_alert.level == 'danger' %} bg-rose-100 text-rose-600 {% else %} bg-amber-100 text-amber-600 {% endif %}">
+                <i data-lucide="triangle-alert" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <h3 class="text-sm font-bold">{{ ai_alert.title }}</h3>
+                <p class="text-xs sm:text-sm mt-0.5 opacity-90">{{ ai_alert.message }}</p>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- Top Grid: Pocket-Money Tracker + Settle-Up Balances -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- 2. Pocket-Money & Daily Limit Tracker -->
+            <div class="lg:col-span-7 bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between gap-4 mb-5">
+                        <div>
+                            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Personal Pocket-Money</span>
+                            <h3 class="text-lg font-bold text-slate-900">{{ active_user.name }}'s Monthly Pace</h3>
+                        </div>
+                        <button onclick="openModal('budgetModal')"
+                            class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl flex items-center gap-1.5 transition">
+                            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+                            Edit Budget
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-3 sm:gap-4 mb-6">
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                            <p class="text-xs text-slate-500">Monthly Budget</p>
+                            <p class="text-lg sm:text-xl font-extrabold text-slate-900 mt-0.5">₹{{ "%.0f"|format(monthly_budget) }}</p>
+                        </div>
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                            <p class="text-xs text-slate-500">Spent This Month</p>
+                            <p class="text-lg sm:text-xl font-extrabold {% if remaining_budget < 0 %}text-rose-600{% else %}text-slate-900{% endif %} mt-0.5">
+                                ₹{{ "%.0f"|format(monthly_spent) }}
+                            </p>
+                        </div>
+                        <div class="bg-indigo-50/70 p-3.5 rounded-xl border border-indigo-100">
+                            <p class="text-xs text-indigo-700 font-medium">Safe Daily Limit</p>
+                            <p class="text-lg sm:text-xl font-extrabold text-indigo-700 mt-0.5">₹{{ "%.0f"|format(safe_daily_limit) }}<span class="text-xs font-normal">/day</span></p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs font-medium text-slate-600 mb-2">
+                            <span>{{ budget_percent }}% of pocket money used</span>
+                            <span>
+                                {% if remaining_budget >= 0 %}
+                                    ₹{{ "%.0f"|format(remaining_budget) }} left for {{ remaining_days }} days
+                                {% else %}
+                                    ₹{{ "%.0f"|format(remaining_budget|abs) }} over budget
+                                {% endif %}
+                            </span>
+                        </div>
+                        <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/60">
+                            <div class="h-full rounded-full transition-all duration-500
+                                {% if budget_percent >= 90 %} bg-rose-500
+                                {% elif budget_percent >= 70 %} bg-amber-500
+                                {% else %} bg-emerald-500 {% endif %}"
+                                style="width: {{ budget_percent }}%;">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <span>Spent today: <strong class="text-slate-800">₹{{ "%.0f"|format(today_spent) }}</strong></span>
+                    <span>Calculated dynamically across remaining days in month</span>
+                </div>
+            </div>
+
+            <!-- 3. Settle-Up Balances ("Who Owes Whom") -->
+            <div class="lg:col-span-5 bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <span class="text-xs font-semibold uppercase tracking-wider text-emerald-600">Simplified Debts</span>
+                            <h3 class="text-lg font-bold text-slate-900">Who Owes Whom</h3>
+                        </div>
+                        <span class="px-2.5 py-1 bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg">
+                            {{ settlements|length }} pending
+                        </span>
+                    </div>
+
+                    {% if settlements %}
+                    <div class="space-y-3">
+                        {% for s in settlements %}
+                        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                            <div class="flex items-center gap-2.5">
+                                <div class="w-8 h-8 rounded-full bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center">
+                                    {{ s.from_name[0] }}
+                                </div>
+                                <div>
+                                    <p class="text-sm font-semibold text-slate-800">
+                                        {{ s.from_name }} <span class="text-slate-400 font-normal">owes</span> {{ s.to_name }}
+                                    </p>
+                                    <p class="text-xs font-bold text-indigo-600">₹{{ "%.0f"|format(s.amount) }}</p>
+                                </div>
+                            </div>
+
+                            <form action="{{ url_for('settle_balance') }}" method="POST">
+                                <input type="hidden" name="from_id" value="{{ s.from_id }}">
+                                <input type="hidden" name="to_id" value="{{ s.to_id }}">
+                                <input type="hidden" name="from_name" value="{{ s.from_name }}">
+                                <input type="hidden" name="to_name" value="{{ s.to_name }}">
+                                <input type="hidden" name="amount" value="{{ s.amount }}">
+                                <button type="submit"
+                                    class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition flex items-center gap-1">
+                                    <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                    Settle
+                                </button>
+                            </form>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="py-10 text-center">
+                        <div class="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+                            <i data-lucide="party-popper" class="w-6 h-6"></i>
+                        </div>
+                        <p class="text-sm font-semibold text-slate-800">All Hostel Dues Settled!</p>
+                        <p class="text-xs text-slate-500 mt-1">Nobody owes anyone right now.</p>
+                    </div>
+                    {% endif %}
+                </div>
+
+                <p class="text-[11px] text-slate-400 mt-4 pt-3 border-t border-slate-100">
+                    Clicking "Settle" marks all open splits between the pair as paid in MySQL.
+                </p>
+            </div>
+        </div>
+
+        <!-- Bottom Grid: Visual Analytics + Recent Hostel Feed -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- 4. Visual Analytics: Chart.js Doughnut -->
+            <div class="lg:col-span-5 bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Spending Breakdown</span>
+                        <h3 class="text-lg font-bold text-slate-900">Hostel Expenses by Category</h3>
+                    </div>
+                    <span class="text-sm font-bold text-slate-700">₹{{ "%.0f"|format(total_group_spend) }}</span>
+                </div>
+
+                <div class="relative h-64 flex items-center justify-center">
+                    <canvas id="categoryChart"></canvas>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-slate-100 text-xs">
+                    {% set colors = ['bg-indigo-500', 'bg-emerald-500', 'bg-amber-500', 'bg-slate-500'] %}
+                    {% for i in range(categories|length) %}
+                    <div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full {{ colors[i] }}"></span>
+                            <span class="font-medium text-slate-700">{{ categories[i] }}</span>
+                        </div>
+                        <span class="font-bold text-slate-900">₹{{ "%.0f"|format(category_totals[i]) }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <!-- 5. Recent Hostel Expense Ledger -->
+            <div class="lg:col-span-7 bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Live Ledger</span>
+                        <h3 class="text-lg font-bold text-slate-900">Recent Hostel Transactions</h3>
+                    </div>
+                    <span class="text-xs text-slate-500">{{ expenses|length }} entries</span>
+                </div>
+
+                <div class="divide-y divide-slate-100 max-h-[380px] overflow-y-auto pr-1">
+                    {% for exp in expenses %}
+                    <div class="py-3.5 flex items-start justify-between gap-4">
+                        <div class="flex items-start gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-{{ exp.avatar_color }}-100 text-{{ exp.avatar_color }}-700 font-bold text-sm flex items-center justify-center flex-shrink-0 mt-0.5">
+                                {{ exp.payer_name[0] }}
+                            </div>
+                            <div>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <p class="text-sm font-semibold text-slate-900">{{ exp.description }}</p>
+                                    <span class="px-2 py-0.5 text-[11px] font-semibold rounded-md
+                                        {% if exp.category == 'Food' %} bg-indigo-50 text-indigo-700
+                                        {% elif exp.category == 'Travel' %} bg-emerald-50 text-emerald-700
+                                        {% elif exp.category == 'Academics' %} bg-amber-50 text-amber-700
+                                        {% else %} bg-slate-100 text-slate-700 {% endif %}">
+                                        {{ exp.category }}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-slate-500 mt-0.5">
+                                    Paid by <strong class="text-slate-700">{{ exp.payer_name }}</strong> •
+                                    Split with
+                                    {% for sp in exp.splits %}
+                                        <span class="{% if sp.is_settled %}line-through text-slate-400{% else %}text-slate-700 font-medium{% endif %}">
+                                            {{ sp.name }} (₹{{ "%.0f"|format(sp.share_amount) }})
+                                        </span>{% if not loop.last %}, {% endif %}
+                                    {% endfor %}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-3 flex-shrink-0">
+                            <div class="text-right">
+                                <p class="text-sm font-extrabold text-slate-900">₹{{ "%.0f"|format(exp.amount) }}</p>
+                                <p class="text-[11px] text-slate-400">{{ exp.created_at.strftime('%d %b') }}</p>
+                            </div>
+                            <form action="{{ url_for('delete_expense', expense_id=exp.id) }}" method="POST"
+                                onsubmit="return confirm('Delete this expense?');">
+                                <button type="submit" title="Delete" class="text-slate-300 hover:text-rose-500 transition p-1">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Fallback Modal: Manual Expense Entry -->
+    <div id="manualModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-slate-900">Add Expense Manually</h3>
+                <button onclick="closeModal('manualModal')" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form action="{{ url_for('add_expense') }}" method="POST" class="space-y-4">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Paid By</label>
+                        <select name="payer_id" required class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm">
+                            {% for user in users %}
+                            <option value="{{ user.id }}" {% if user.id == active_user.id %}selected{% endif %}>{{ user.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (₹)</label>
+                        <input type="number" step="0.01" min="1" name="amount" required placeholder="250"
+                            class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+                    <input type="text" name="description" required placeholder="e.g., Canteen lunch & cold coffee"
+                        class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                    <select name="category" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm">
+                        {% for cat in categories %}
+                        <option value="{{ cat }}">{{ cat }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">Split Equally Among</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        {% for user in users %}
+                        <label class="flex items-center gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-sm cursor-pointer">
+                            <input type="checkbox" name="participants" value="{{ user.id }}" checked class="rounded text-indigo-600">
+                            <span>{{ user.name }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeModal('manualModal')"
+                        class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
+                    <button type="submit"
+                        class="px-5 py-2 text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl">Save Expense</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Update Monthly Pocket-Money Budget -->
+    <div id="budgetModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-slate-900">Set {{ active_user.name }}'s Budget</h3>
+                <button onclick="closeModal('budgetModal')" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form action="{{ url_for('update_budget') }}" method="POST" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Monthly Pocket Money (₹)</label>
+                    <input type="number" step="50" min="100" name="monthly_budget" required
+                        value="{{ '%.0f'|format(monthly_budget) }}"
+                        class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-bold">
+                </div>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="closeModal('budgetModal')"
+                        class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
+                    <button type="submit"
+                        class="px-5 py-2 text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl">Update Limit</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        function fillPrompt(text) {
+            const input = document.querySelector('input[name="nl_input"]');
+            input.value = text;
+            input.focus();
+        }
+
+        function openModal(id) {
+            const el = document.getElementById(id);
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+        }
+        function closeModal(id) {
+            const el = document.getElementById(id);
+            el.classList.add('hidden');
+            el.classList.remove('flex');
+        }
+
+        const ctx = document.getElementById('categoryChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: {{ categories | tojson }},
+                datasets: [{
+                    data: {{ category_totals | tojson }},
+                    backgroundColor: [
+                        '#6366f1',
+                        '#10b981',
+                        '#f59e0b',
+                        '#64748b'
+                    ],
+                    borderWidth: 2,
+                    borderColor: '#ffffff',
+                    hoverOffset: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: '68%',
+                plugins: {
+                    legend: {
+                        display: false
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function(context) {
+                                return ` ${context.label}: ₹${context.parsed.toLocaleString('en-IN')}`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
